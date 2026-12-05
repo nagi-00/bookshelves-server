@@ -5,7 +5,7 @@ import { searchBooks, upscaleKakaoCover, pickIsbn13 } from '../lib/books.js';
 
 const KAKAO_DOC = {
   title: '<b>채식주의자</b>',
-  contents: '&lt;p&gt;줄거리&amp;nbsp;요약&lt;/p&gt;',
+  contents: '&lt;p&gt;채식만 고집하는 여자의 이야기. 한국소설.&lt;/p&gt;',
   url: 'https://search.daum.net/search?w=bookpage&bookId=1',
   isbn: '8937462788 9788937462788',
   datetime: '2007-10-30T00:00:00.000+09:00',
@@ -43,6 +43,11 @@ test.before(async () => {
       res.end(JSON.stringify({ documents: [KAKAO_DOC], meta: { total_count: 1, is_end: true } }));
       return;
     }
+    if (url.pathname === '/kakao-empty-contents') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ documents: [{ ...KAKAO_DOC, contents: '' }], meta: { total_count: 1, is_end: true } }));
+      return;
+    }
     if (url.pathname === '/kakao-401') { res.statusCode = 401; res.end('{"message":"invalid key"}'); return; }
     if (url.pathname === '/google-ok') {
       res.setHeader('content-type', 'application/json');
@@ -76,17 +81,31 @@ test('maps a Kakao document to the legacy book fields', async () => {
   assert.equal(books[0].title, '채식주의자');
   assert.equal(books[0].author, '한강, 홍길동 옮김');
   assert.equal(books[0].cover, 'https://t1.daumcdn.net/lbook/image/1');
-  assert.equal(books[0].description, '줄거리 요약');
+  assert.equal(books[0].description, '채식만 고집하는 여자의 이야기. 한국소설.');
   assert.equal(books[0].publisher, '창비');
   assert.equal(books[0].isbn, '9788937462788');
   assert.equal(books[0].publishedAt, '2007-10-30');
-  assert.equal(books[0].genre, 'Fiction > Korean literature'); // 카카오에 없는 분류는 Google로 보강
+  assert.equal(books[0].genre, '소설'); // 카카오에 분류가 없어 제목·소개 글로 추정
   assert.equal(books[0].link, KAKAO_DOC.url);
 
   const kakaoCall = calls.find((c) => c.url.startsWith('/kakao-ok'));
   assert.ok(kakaoCall, 'Kakao endpoint should be called');
   assert.equal(kakaoCall.auth, 'KakaoAK test-key');
   assert.match(kakaoCall.url, /[?&]size=50/);
+  // 표지·줄거리가 다 있으면 Google을 부르지 않는다 (검색마다 쿼터를 태우지 않도록)
+  assert.equal(calls.filter((c) => c.url.startsWith('/google')).length, 0);
+});
+
+test('asks Google only for results missing a cover or description', async () => {
+  process.env.KAKAO_REST_KEY = 'test-key';
+  process.env.KAKAO_BOOK_API_URL = base + '/kakao-empty-contents';
+  process.env.GOOGLE_BOOKS_API_URL = base + '/google-ok';
+
+  const books = await searchBooks('채식주의자');
+  assert.equal(books.length, 1);
+  assert.ok(calls.some((c) => c.url.startsWith('/google-ok')), 'Google should be asked');
+  assert.equal(books[0].description, '구글 줄거리'); // 빈 줄거리만 Google 값으로 보강
+  assert.equal(books[0].genre, 'Fiction > Korean literature');
 });
 
 test('a request-scoped key overrides the environment key', async () => {
